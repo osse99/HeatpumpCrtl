@@ -6,6 +6,10 @@ Heatpump controller for RaspberryPi
 * If temperatures are below threshold start heat pump and run until:
 * * Floor - max temperature to floor
 * * Hot water tank - until max heat pump temperature
+* Circulation pumps control
+* * PWM
+* * High speed swotch
+* * On/off
 
 ## Guardrails
 * If pump does not provide any heat within X minutes abort
@@ -48,6 +52,7 @@ Heatpump controller for RaspberryPi
 
 ## Statistics
 * Provided "as is", publishes temp data to a javascript page using mqtt in  real time and populates diagram with history on reload
-* MQTT server and database on othe host
+* MQTT server and database on other host
 * Page is at tapmuk1.tapmuk.se/history.html
+* NEW: Publishes pump real time status (Heat, Hot water, Off)
 
