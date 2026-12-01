@@ -15,16 +15,16 @@
 
 void getltime(char *buf)
 {
-    time_t rawtime;
-    struct tm *timeinfo;
-    char lbuf[30];
+	time_t rawtime;
+	struct tm *timeinfo;
+	char lbuf[30];
 
-    time(&rawtime);
-    timeinfo = localtime(&rawtime);
-    // Use strftime to format the time
-    strftime(lbuf, sizeof(lbuf), "%Y-%m-%d %H:%M:%S", timeinfo);
-    // printf("Lbuf: %s\n", lbuf);
-    strcpy(buf, lbuf);
+	time(&rawtime);
+	timeinfo = localtime(&rawtime);
+	// Use strftime to format the time
+	strftime(lbuf, sizeof(lbuf), "%Y-%m-%d %H:%M:%S", timeinfo);
+	// printf("Lbuf: %s\n", lbuf);
+	strcpy(buf, lbuf);
 }
 
 
@@ -97,8 +97,8 @@ void on_message(struct mosquitto *mosq, void *obj, const struct mosquitto_messag
 
 	// Init database
 	conn = mysql_init(NULL);
-	if (mysql_real_connect(conn, "192.168.x.x", "dbuser",
-				"dbuserpw", "dbname", 0, NULL, 0) == NULL) {
+	if (mysql_real_connect(conn, "192.168.x.x", "dbuser", "dbuserpw", "dbname", 0, NULL, 0) == NULL)
+	{
 		printf("Error %u: %s\n", mysql_errno(conn), mysql_error(conn));
 		exit(1);
 	}
@@ -149,6 +149,8 @@ void on_message(struct mosquitto *mosq, void *obj, const struct mosquitto_messag
 		obj_level0=obj_level0_next;
 	}
 	mysql_close(conn);
+	mysql_library_end();
+	json_decref(root);
 
 }
 
