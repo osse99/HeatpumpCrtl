@@ -15,10 +15,13 @@
 #include "utilities.h"
 
 #define MAXSTRING 256
+#define LOCK_HEAT "/tmp/heat.lock"
+#define LOCK_WATER "/tmp/water.lock"
 
 // WiringPi hardware pwm pins
 #define PWMPIN1 1
 #define PWMPIN2 23
+#define EXTPIN 29
 #define PWMOFF 5
 #define PWM_RANGE 192
 #define PWM_CLOCK 200
@@ -40,6 +43,7 @@ char t_indoor[MAXSTRING]="w1_bus_master2/28-00000039122b";
 // WiringPi GPIO pins
 int valve_pin=25;
 int heatpump_pin=28;
+int extpump_pin=29;
 int pwmspeed1=120;
 int pwmspeed2=120;
 
@@ -56,6 +60,8 @@ double k_value=0.2;
 
 // Other
 char logfile_path[MAXSTRING];
+int fd;
+char lock_filename[128];
 
 
 // Token in config file, pointer to variable, variable type (string, int, float)
@@ -75,6 +81,7 @@ ConfigMap mappings[] = {
 	{"INDOOR", t_indoor, 's'},
 	{"VALVE_PIN", &valve_pin, 'i'},
 	{"HEATPUMP_PIN", &heatpump_pin, 'i'},
+	{"EXTPUMP_PIN", &extpump_pin, 'i'},
 	{"MAX_FLOOR_OUTPUT", &max_floor_output, 'i'},
 	{"PUMP_MAX_OUTPUT", &pump_max_output, 'i'},
 	{"MIN_TEMP_HOTWATER", &min_t_hotwater, 'i'},
@@ -93,7 +100,7 @@ ConfigMap mappings[] = {
 };
 
 
-int verbose=0;
+int verbose=1;
 int verbose_temp=0;
 int simulate=0;
 
@@ -187,8 +194,57 @@ int gpio_setup()
 	// simple on/off
 	pinMode(heatpump_pin, OUTPUT);
 	digitalWrite(heatpump_pin, 0);	
+	// Set boiler pump to low speed
+	pinMode(extpump_pin, OUTPUT);
+	digitalWrite(extpump_pin, 0);	
 	return(0);
 }
+
+void remove_lock()
+{
+        printf("Resursen avslutas normalt. Släpper låset.\n");
+
+        // När vi stänger filen (eller om processen dör) släpps låset automatiskt av OS
+        close(fd);
+        // unlink(LOCK_FILE); // Valfritt: Ta bort filen när vi stänger ner snyggt
+}
+
+int create_lock(char *filename)
+{
+        // 1. Öppna eller skapa filen med läs- och skrivrättigheter
+        fd = open(filename, O_RDWR | O_CREAT, 0666);
+        if (fd == -1) {
+                perror("Kunde inte öppna/skapa låsfil");
+                return(-1);
+        }
+
+        // 2. Definiera ett exklusivt skrivlås (F_WRLCK)
+        struct flock fl;
+        memset(&fl, 0, sizeof(fl));
+        fl.l_type = F_WRLCK;     // Exklusivt lås
+        fl.l_whence = SEEK_SET;  // Starta från början av filen
+        fl.l_start = 0;
+        fl.l_len = 0;            // 0 betyder "lås hela filen till slutet"
+
+        // 3. Försök att sätta låset utan att blockera (F_SETLK)
+        if (fcntl(fd, F_SETLK, &fl) == -1) {
+                printf("Resursen körs redan av en annan process. Avslutar.\n");
+                close(fd);
+                return(-1);
+        }
+
+        // 4. Valfritt men hjälpsamt: Skriv resursens PID till filen så att andra kan läsa det
+        // Vi rensar filen först (truncate) så att gamla PID-nummer inte ligger kvar
+        if (ftruncate(fd, 0) == 0) {
+                char pid_str[32];
+                snprintf(pid_str, sizeof(pid_str), "%d\n", getpid());
+                write(fd, pid_str, strlen(pid_str));
+        }
+
+        printf("Resursen startad (PID: %d). Håller låset...\n", getpid());
+        return(0);
+}
+
 
 // Run to max floor temp and max hotwater temp
 int start_heat_run()
@@ -197,9 +253,15 @@ int start_heat_run()
 	int pump_working;
 
 	logging("Heat run", "Starting to heat floor", 0);
+
+	// Create lock file to signal that we are running
+	strncpy(lock_filename, LOCK_HEAT, sizeof lock_filename);
+	create_lock(lock_filename);
+
 	// Start circulation
 	pwmWrite(PWMPIN1,pwmspeed1);
 	pwmWrite(PWMPIN2,pwmspeed2);
+	digitalWrite(extpump_pin, 1);	
 	sleep(5);
 	// Start heatpump
 	digitalWrite(heatpump_pin,1);
@@ -240,7 +302,10 @@ int start_heat_run()
 		pump_working++;
 	}
 	while ( temp < max_floor_output && pump_output < pump_max_output);
+
 	print_verbose("Floor is hot, switching to hotwater");
+	remove_lock();
+
 	if (get_temperature(t_hotwater, &temp) != 0)
 	{	
 		log_quit("Get_temperature failed:", t_hotwater, 0);
@@ -248,6 +313,13 @@ int start_heat_run()
 	if ( temp < ok_t_hotwater )
 	{	
 		logging("Heat run", "heating hotwater", 0);
+
+		// Create lock file to signal that wwe are running
+		strncpy(lock_filename, LOCK_WATER, sizeof lock_filename);
+		create_lock(lock_filename);
+
+		// Lower boiler pump speed to normal
+		digitalWrite(extpump_pin, 0);	
 		// Start hot water production
 		digitalWrite(valve_pin, 1);	
 		do
@@ -266,6 +338,7 @@ int start_heat_run()
 		}
 		while ( temp < pump_max_output );
 		print_verbose("Heat loop hotwater: pump_output > pump_max_output");
+		remove_lock();
 	} else {
 		print_verbose("Heat loop hotwater: water is already hot, skipping");
 		logging("Heat run", "Water is already hot skipping", 0);
@@ -274,6 +347,7 @@ int start_heat_run()
 	// Stop heatpump, reset valve
 	digitalWrite(heatpump_pin,0);
 	digitalWrite(valve_pin, 0);
+	digitalWrite(extpump_pin, 0);	
 	sleep(5);
 	// Done shut down
 	pwmWrite(PWMPIN1,PWMOFF);
@@ -292,6 +366,10 @@ int start_hotwater_run()
 	int pump_working;
 
 	logging("Hotwater run", "Starting to heat water", 0);
+	// Create lock file to signal that wwe are running
+	strncpy(lock_filename, LOCK_WATER, sizeof lock_filename);
+	create_lock(lock_filename);
+
 	// Start circulation
 	pwmWrite(PWMPIN1,pwmspeed1);
 	pwmWrite(PWMPIN2,pwmspeed2);
@@ -329,6 +407,8 @@ int start_hotwater_run()
 	}
 	while ( temp < pump_max_output );
 	print_verbose("hotwater loop: pump_output > pump_max_output");
+        remove_lock();
+
 	// Stop heatpump, reset valve
 	digitalWrite(heatpump_pin,0);
 	digitalWrite(valve_pin, 0);
@@ -367,9 +447,8 @@ int to_cold()
 	{	
 		logging("To_cold", "Outdoor temperature to low", 0);
 		return(1);
-	} else {
-		return(0);
 	}
+	return(0);
 }
 
 // Hot water needed?
@@ -509,7 +588,7 @@ int main(int argc, char *argv[] )
 
 	while (1)
 	{
-		sleep(1);
+		sleep(loop_delay);
 		print_verbose("in main loop");
 		if ( to_cold() == 1)
 		{
@@ -525,7 +604,7 @@ int main(int argc, char *argv[] )
 			start_hotwater_run();
 			continue;
 		}
-		printf("Not cold and no hot water\n");
-		sleep(loop_delay);
+		printf("Not cold and no hot water %d\n", loop_delay);
+		sleep(10);
 	}
 }
