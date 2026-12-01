@@ -85,8 +85,7 @@ int publish_sensor_data(struct mosquitto *mosq, char *ret_topic )
 		printf("ret_topic: %s\n", ret_topic);
 	}
         conn = mysql_init(NULL);
-        mysql_real_connect(conn, "192.168.x.x", "dbuser", "dpuserpw", "db", 0, NULL, 0);
-
+	mysql_real_connect(conn, "192.168.x.x", "dbuser", "dpuserpw", "db", 0, NULL, 0);
         if ( mysql_query(conn, "select distinct time1 from (select id,time1 from temp order by id desc limit 90) as sub order by id asc"))
         {
                 printf("Error Select %u: %s\n", mysql_errno(conn), mysql_error(conn));
@@ -145,6 +144,7 @@ printf("Timestamp %s\n", timestamp);
 					}
 
 				}
+        			mysql_free_result(result2);
                               	snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf)," }");
 				printf("Buf %s\n", buf);
 				rc = mosquitto_publish(mosq, NULL, ret_topic , strlen(buf), buf, 2, false);
@@ -159,8 +159,9 @@ printf("Timestamp %s\n", timestamp);
                 	printf("\n");
         }
         mysql_free_result(result);
-        mysql_free_result(result2);
+        // mysql_free_result(result2);
         mysql_close(conn);
+	mysql_library_end();
 
 	return 0;
 }
